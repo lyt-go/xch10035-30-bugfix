@@ -70,12 +70,17 @@
         <p><strong>古树：{{ treeView.tree_code }}</strong> | 涉及 {{ treeView.module_count }} 个模块，共 {{ treeView.total_entries }} 条记录</p>
         <div v-for="(count, mod) in treeView.modules" :key="mod" class="module-chip">{{ mod }}: {{ count }}条</div>
         <div v-if="treeView.cross_links.length">
-          <p style="margin-top:12px;"><strong>关联链路：</strong></p>
-          <ul>
-            <li v-for="link in treeView.cross_links" :key="link.name">
+          <p style="margin-top:12px;"><strong>关联链路（以有效关联回执为准）：</strong></p>
+          <ul class="link-list">
+            <li v-for="link in treeView.cross_links" :key="`${link.name}-${link.receipt_no ?? link.source_module}`">
               {{ link.name }}（{{ link.source_module }} → {{ link.target_module }}）
+              <span v-if="link.receipt_no" class="receipt-tag" :class="link.receipt_status === '有效' ? 'receipt-valid' : 'receipt-cancelled'">
+                {{ link.receipt_no }} · {{ link.receipt_status === '有效' ? '有效关联' : '已取消关联' }}<template v-if="link.location"> · {{ link.location }}</template>
+              </span>
+              <span v-else class="receipt-tag receipt-match">状态匹配</span>
             </li>
           </ul>
+          <RouterLink class="handoff-link" to="/handoff">前往虫情接办协同处理 P2 →</RouterLink>
         </div>
       </div>
     </div>
@@ -103,7 +108,16 @@ type TreeCrossView = {
   tree_code: string
   module_count: number
   modules: Record<string, number>
-  cross_links: { name: string; source_module: string; target_module: string; type: string }[]
+  cross_links: {
+    name: string
+    source_module: string
+    target_module: string
+    type: string
+    receipt_no?: string | null
+    receipt_status?: string | null
+    location?: string
+    active?: boolean
+  }[]
   total_entries: number
 }
 
@@ -188,4 +202,17 @@ onMounted(reload)
 .tree-view ul {
   padding-left: 20px;
 }
+.link-list li { margin-bottom: 6px; line-height: 1.6; }
+.receipt-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.receipt-valid { background: #e3f4e8; color: #1d6b3c; }
+.receipt-cancelled { background: #fdecea; color: #b42318; }
+.receipt-match { background: #eef2f0; color: #50665e; }
+.handoff-link { display: inline-block; margin-top: 8px; color: #175849; font-weight: 600; text-decoration: none; }
+.handoff-link:hover { text-decoration: underline; }
 </style>

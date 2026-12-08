@@ -77,3 +77,39 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## P2 虫情跨入口协同（关联回执 / 接办 / 复查更正）
+
+病虫害防治列表、风险评估候选、运营概览古树全景曾经各自按“古树编号 + 状态匹配”
+猜测关联，P2（`PEST-0002` / `pest_control` id=2 / `TREE-0001`）确认控制后会出现
+“防治列表已控制、风险候选仍残留、全景链路消失”的不一致。现在三个入口统一以
+**有效关联回执**（`app/services/pest_handoff.py`，集合 `handoff_receipt` 等）为依据：
+
+- 种子防治记录首次被协同接口读取时自动补齐已核验回执（幂等、可追溯）。
+- `GET /api/risk-candidates`（别名 `/api/risk_assess/candidates` 等）只返回
+  “有效回执 + 当前仍有现患依据”的部位；已控制且无同部位新现患复查更正的记录
+  不会作为未处置虫情进入候选（`?include_non_actionable=true` 可查看排除原因）。
+- `POST /api/review-acceptances`（别名 `/api/risk_assess/accept`、
+  `/api/pest_control/2/accept`）凭回执接办，记录实际复核虫情范围；同一部位
+  同时至多一个可执行接办（`已接办/已出工/复核中`），重复接办幂等返回原单。
+- `POST /api/pest-corrections`（别名 `/api/pest_control/2/corrections`、
+  通用动作 `POST /api/pest_control/2/actions {"action":"复查更正"}`）登记巡护员
+  同部位复查更正与新现患证据。
+- `POST /api/review-acceptances/{id}/dispatch` 记录出工（谁已出工入台账）；
+  `POST /api/review-acceptances/{id}/reopen` 在更正后核对原接办：
+  有出工事实 → `continue_original`（沿用原出工，同一记录回到复核中）；
+  无出工 → `reaccept`（新建子接办，原单终止留痕，旧资格不恢复）。
+- `POST /api/review-acceptances/{id}/complete` 提交复核结果并回写防治记录
+  （`最近复核结论/复核轨迹/下一轮检查日期`），原防治班可用通用动作
+  `办理下轮检查` 安排下一轮。
+- `POST /api/link-receipts/{id}/cancel` 取消回执会同步终止其名下活动接办，
+  候选与 `/api/tree-cross-view/{tree}` 全景分别呈现剔除与“已取消关联”。
+- `GET /api/pest_control/{id}/handoff-trace` 与 `GET /api/work-events`
+  提供回执、更正、接办、出工/控制/重开的完整追溯。
+
+前端在导航「虫情接办协同」（`/handoff`，`frontend/src/views/HandoffView.vue`）
+提供候选接办、更正登记、出工、重开核对、复核回写、回执取消与台账的完整操作台；
+风险评估与病虫害防治列表页顶部也有协同台入口。场景测试见
+`backend/tests/test_p2_handoff.py`（含控制先确认、更正冲突、双分支重开、
+并发唯一复核、回写与取消同步）。
+

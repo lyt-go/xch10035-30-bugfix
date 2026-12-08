@@ -38,9 +38,12 @@ class Store:
             token = self.active.set((db, module, records))
             try:
                 yield
+                # 使用 upsert：种子模块在初始化时已插入，工作流新集合（回执/接办/更正/台账）
+                # 可能首次写入，必须保证不存在的模块名也能落库。
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules (name, records) VALUES (?, ?) "
+                    "ON CONFLICT(name) DO UPDATE SET records = excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -72,6 +75,10 @@ class Store:
             for key, encoded in db.execute(
                 "SELECT name, records FROM modules ORDER BY name"
             ):
+                # 运营概览只统计 20 个业务模块；handoff_* 等协同工作流集合是
+                # 跨模块流程的内部台账，通过专用协同接口暴露，不进入模块看板。
+                if key not in SEED_ROWS:
+                    continue
                 rows = json.loads(encoded)
                 modules.append(
                     dict(

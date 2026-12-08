@@ -15,6 +15,11 @@
       </div>
     </header>
 
+    <p v-if="handoffHint" class="handoff-entry" data-testid="handoff-entry">
+      {{ handoffHint }}
+      <RouterLink to="/handoff" class="handoff-entry-link">打开虫情接办协同台 →</RouterLink>
+    </p>
+
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -130,6 +135,17 @@ const statusSummary = computed(() =>
   })),
 )
 
+// 病虫害防治 / 风险评估两个入口与 P2 回执协同流程直接相关，提供协同台入口。
+const handoffHint = computed(() => {
+  if (meta.key === 'pest_control') {
+    return 'P2（PEST-0002）确认控制、风险复核结果回写与下一轮检查均在虫情接办协同台中按有效关联回执核对。'
+  }
+  if (meta.key === 'risk_assess') {
+    return '风险候选以有效关联回执为准：已控制且无新现患证据的记录不会残留为可办理候选，接办与重开核对在协同台办理。'
+  }
+  return ''
+})
+
 function resetFilters() {
   filters.value = {}
   void reload()
@@ -192,3 +208,28 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.handoff-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  background: #eef6f1;
+  border: 1px solid #c4ddd0;
+  color: #1d5240;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  margin: 10px 0 14px;
+}
+.handoff-entry-link {
+  color: #175849;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.handoff-entry-link:hover {
+  text-decoration: underline;
+}
+</style>

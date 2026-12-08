@@ -214,18 +214,41 @@ class CrossModuleOrchestrator:
                 tc = row.get("古树编号") or row.get("母树编号")
                 if tc in tree_codes and not tc.startswith(link["target_module"].split("_")[0].upper()):
                     has_link += 1
-            summary.append({
+            item: dict[str, Any] = {
                 "name": link["name"],
                 "source_module": link["source_module"],
                 "target_module": link["target_module"],
                 "source_count": len(in_status),
                 "linked_count": has_link,
                 "trigger_status": link["source_status"],
-            })
+            }
+            # 病虫害防治 → 风险评估 以有效关联回执为计数依据，避免控制确认后链路“消失”。
+            if link["source_module"] == "pest_control" and link["target_module"] == "risk_assess":
+                try:
+                    from app.services.pest_handoff import RECEIPT_COL, RECEIPT_VALID, handoff
+
+                    handoff.bootstrap()
+                    receipts = store.rows(RECEIPT_COL)
+                    item["receipt_count"] = len(receipts)
+                    item["valid_receipt_count"] = sum(
+                        1 for r in receipts if r.get("状态") == RECEIPT_VALID
+                    )
+                    item["cancelled_receipt_count"] = sum(
+                        1 for r in receipts if r.get("状态") == "已取消"
+                    )
+                    item["association_basis"] = "有效关联回执"
+                except Exception:  # noqa: BLE001 - 协同集合尚未初始化时不影响概览
+                    pass
+            summary.append(item)
         return summary
 
     def get_tree_cross_view(self, tree_code: str) -> dict[str, Any]:
-        """获取某棵古树的跨模块全景视图。"""
+        """获取某棵古树的跨模块全景视图。
+
+        病虫害防治 ↔ 风险评估 链路以有效关联回执为准：即使 P2 已确认控制、
+        触发状态不再匹配，已核验回执仍在全景中可追溯；回执被取消时显式呈现
+        “已取消关联”，三个入口读同一份回执事实。
+        """
         modules_data: dict[str, list[dict[str, Any]]] = {}
         for module_name in sorted(store.module_names()):
             entries = [
@@ -237,9 +260,42 @@ class CrossModuleOrchestrator:
 
         # 收集跨模块关联
         links_found: list[dict[str, Any]] = []
+        receipt_by_link: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        try:
+            from app.services.pest_handoff import RECEIPT_COL, handoff
+
+            handoff.bootstrap()
+            for receipt in store.rows(RECEIPT_COL):
+                if receipt.get("古树编号") != tree_code:
+                    continue
+                key = (receipt.get("来源模块", "pest_control"), receipt.get("目标模块", "risk_assess"))
+                receipt_by_link.setdefault(key, []).append(receipt)
+        except Exception:  # noqa: BLE001
+            receipt_by_link = {}
+
         for link in self.CROSS_LINKS:
             source_entries = modules_data.get(link["source_module"], [])
             target_entries = modules_data.get(link["target_module"], [])
+            receipts = receipt_by_link.get((link["source_module"], link["target_module"]), [])
+            if receipts:
+                # 有回执的链路：回执即关联凭据，按回执状态呈现，不随当前状态匹配而消失。
+                for receipt in receipts:
+                    links_found.append({
+                        "name": link["name"],
+                        "source_module": link["source_module"],
+                        "target_module": link["target_module"],
+                        "trigger_status": link["source_status"],
+                        "type": link.get("link_type", link["name"]),
+                        "source_count": len(source_entries),
+                        "target_count": len(target_entries),
+                        "association_basis": "关联回执",
+                        "receipt_id": receipt.get("id"),
+                        "receipt_no": receipt.get("回执编号"),
+                        "receipt_status": receipt.get("状态"),
+                        "location": receipt.get("虫害部位", ""),
+                        "active": receipt.get("状态") == "有效",
+                    })
+                continue
             if source_entries and target_entries:
                 status_match = any(e.get("status") == link["source_status"] for e in source_entries)
                 if status_match:
@@ -251,6 +307,9 @@ class CrossModuleOrchestrator:
                         "type": link.get("link_type", link["name"]),
                         "source_count": len(source_entries),
                         "target_count": len(target_entries),
+                        "association_basis": "状态匹配",
+                        "receipt_status": None,
+                        "active": True,
                     })
 
         return {
